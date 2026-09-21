@@ -5246,12 +5246,17 @@ impl Editor {
 
             let display_map = this.display_map.update(cx, |map, cx| map.snapshot(cx));
             let mut selections = this.selections.all::<MultiBufferPoint>(&display_map);
+            let mut fold_ranges_to_unfold = Vec::new();
             for selection in &mut selections {
                 if selection.is_empty() {
                     let old_head = selection.head();
                     let mut new_head =
                         movement::left(&display_map, old_head.to_display_point(&display_map))
                             .to_point(&display_map);
+                    if display_map.intersects_fold(new_head) {
+                        fold_ranges_to_unfold.push(new_head..old_head);
+                        continue;
+                    }
                     if let Some((buffer, line_buffer_range)) = display_map
                         .buffer_snapshot()
                         .buffer_line_for_row(MultiBufferRow(old_head.row))
@@ -5279,6 +5284,9 @@ impl Editor {
                 }
             }
 
+            if !fold_ranges_to_unfold.is_empty() {
+                this.unfold_ranges(&fold_ranges_to_unfold, false, false, cx);
+            }
             this.change_selections(Default::default(), window, cx, |s| s.select(selections));
             this.insert("", window, cx);
             linked_edits.apply_with_left_expansion(cx);

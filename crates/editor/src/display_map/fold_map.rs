@@ -68,6 +68,7 @@ impl FoldPlaceholder {
             .hover(|style| style.bg(cx.theme().colors().ghost_element_hover))
             .active(|style| style.bg(cx.theme().colors().ghost_element_active))
             .rounded_xs()
+            .px_1()
             .size_full()
     }
 

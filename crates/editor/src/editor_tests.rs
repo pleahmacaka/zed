@@ -7101,6 +7101,34 @@ async fn test_backspace(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn test_backspace_after_fold_unfolds(cx: &mut TestAppContext) {
+    init_test(cx, |_| {});
+
+    let mut cx = EditorTestContext::new(cx).await;
+    cx.set_state(indoc! {"
+        fn a() {
+            one
+        }ˇ
+        fn b() {}
+    "});
+    cx.update_editor(|e, window, cx| {
+        e.fold_ranges(vec![Point::new(0, 8)..Point::new(2, 1)], false, window, cx);
+        assert_eq!(e.display_text(cx), "fn a() {⋯\nfn b() {}\n");
+    });
+
+    cx.update_editor(|e, window, cx| e.backspace(&Backspace, window, cx));
+    cx.assert_editor_state(indoc! {"
+        fn a() {
+            one
+        }ˇ
+        fn b() {}
+    "});
+    cx.update_editor(|e, _, cx| {
+        assert_eq!(e.display_text(cx), "fn a() {\n    one\n}\nfn b() {}\n");
+    });
+}
+
+#[gpui::test]
 async fn test_delete(cx: &mut TestAppContext) {
     init_test(cx, |_| {});
 
