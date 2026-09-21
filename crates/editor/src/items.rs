@@ -1146,19 +1146,24 @@ impl Item for Editor {
         let display_snapshot = self
             .display_map
             .update(cx, |display_map, cx| display_map.snapshot(cx));
-        let has_folds = display_snapshot
+        let mut has_folds = display_snapshot
             .folds_in_range(MultiBufferOffset(0)..display_snapshot.buffer_snapshot().len())
             .next()
             .is_some();
+        if !has_folds
+            && let Some(workspace_id) = workspace.database_id()
+            && let Some(file_path) = self.buffer().read(cx).as_singleton().and_then(|buffer| {
+                project::File::from_dyn(buffer.read(cx).file()).map(|file| file.abs_path(cx))
+            })
+        {
+            has_folds = self.load_folds_from_db(workspace_id, file_path, window, cx);
+        }
 
-        if !has_folds {
-            if let Some(workspace_id) = workspace.database_id()
-                && let Some(file_path) = self.buffer().read(cx).as_singleton().and_then(|buffer| {
-                    project::File::from_dyn(buffer.read(cx).file()).map(|file| file.abs_path(cx))
-                })
-            {
-                self.load_folds_from_db(workspace_id, file_path, window, cx);
-            }
+        // Restored folds win over folding imports by default - the user may have unfolded them on purpose
+        if has_folds {
+            self.keep_imports_unfolded(cx);
+        } else {
+            self.fold_syntax_imports_by_default(window, cx);
         }
     }
 
@@ -1592,6 +1597,7 @@ impl ProjectItem for Editor {
                     data.entries.get(&file.abs_path(cx))
                 })
         {
+            editor.keep_imports_unfolded(cx);
             if !restoration_data.folds.is_empty() {
                 editor.fold_ranges(
                     clip_ranges(&restoration_data.folds, buffer_snapshot),

@@ -980,28 +980,29 @@ impl Editor {
 
     /// Load folds from the file_folds database table by file path.
     /// Used when manually opening a file that was previously closed.
+    /// Returns whether any persisted folds were restored.
     pub(super) fn load_folds_from_db(
         &mut self,
         workspace_id: WorkspaceId,
         file_path: PathBuf,
         window: &mut Window,
         cx: &mut Context<Editor>,
-    ) {
+    ) -> bool {
         if self.mode.is_minimap()
             || WorkspaceSettings::get(None, cx).restore_on_startup
                 == RestoreOnStartupBehavior::EmptyTab
         {
-            return;
+            return false;
         }
 
         let Some(folds) = EditorDb::global(cx)
             .get_file_folds(workspace_id, &file_path)
             .log_err()
         else {
-            return;
+            return false;
         };
         if folds.is_empty() {
-            return;
+            return false;
         }
 
         let snapshot = self.buffer.read(cx).snapshot(cx);
@@ -1070,9 +1071,11 @@ impl Editor {
             })
             .collect();
 
-        if !valid_folds.is_empty() {
-            self.fold_ranges(valid_folds, false, window, cx);
+        if valid_folds.is_empty() {
+            return false;
         }
+        self.fold_ranges(valid_folds, false, window, cx);
+        true
     }
 
     fn remove_folds_with<T: ToOffset + Clone>(

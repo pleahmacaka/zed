@@ -1,9 +1,9 @@
 use futures::future::join_all;
 use itertools::Itertools;
-use language::language_settings::LanguageSettings;
+use language::{ParseStatus, language_settings::LanguageSettings};
 use multi_buffer::Anchor;
 use text::BufferId;
-use ui::{Context, Window};
+use ui::{App, Context, Window};
 
 use crate::{Editor, LSP_REQUEST_DEBOUNCE_TIMEOUT, display_map::Crease};
 
@@ -124,6 +124,57 @@ impl Editor {
         self.fold_creases(creases_to_fold, false, window, cx);
     }
 
+    /// Fold the import block from the `imports` query. Languages without one fall back to the LSP ranges.
+    /// Bails while the buffer is still parsing, `Reparsed` calls this again once the tree is there.
+    pub(super) fn fold_syntax_imports_by_default(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.workspace.is_none() || !self.mode.is_full() {
+            return;
+        }
+        let Some(buffer) = self.buffer.read(cx).as_singleton() else {
+            return;
+        };
+        let buffer_id = buffer.read(cx).remote_id();
+        if self.folded_import_buffers.contains(&buffer_id)
+            || *buffer.read(cx).parse_status().borrow() == ParseStatus::Parsing
+            || !LanguageSettings::for_buffer(buffer.read(cx), cx).fold_imports_by_default
+        {
+            return;
+        }
+        let snapshot = buffer.read(cx).snapshot();
+        // Nothing to fold in an empty buffer, and marking it now would skip the fold once text shows up
+        if snapshot.is_empty() {
+            return;
+        }
+        let Some(blocks) = snapshot.import_blocks() else {
+            return;
+        };
+        self.folded_import_buffers.insert(buffer_id);
+
+        let multi_buffer_snapshot = self.buffer.read(cx).snapshot(cx);
+        let ranges = blocks
+            .into_iter()
+            .filter(|block| block.end.row > block.start.row)
+            .filter_map(|block| {
+                multi_buffer_snapshot.buffer_anchor_range_to_anchor_range(
+                    snapshot.anchor_after(block.start)..snapshot.anchor_before(block.end),
+                )
+            })
+            .collect::<Vec<_>>();
+        self.fold_ranges(ranges, false, window, cx);
+    }
+
+    /// Restored folds are the user's last state, don't fold imports on top of them
+    pub(super) fn keep_imports_unfolded(&mut self, cx: &App) {
+        if let Some(buffer) = self.buffer.read(cx).as_singleton() {
+            self.folded_import_buffers
+                .insert(buffer.read(cx).remote_id());
+        }
+    }
+
     pub fn document_folding_ranges_enabled(&self, cx: &ui::App) -> bool {
         self.use_document_folding_ranges && self.display_map.read(cx).has_lsp_folding_ranges()
     }
@@ -170,13 +221,19 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use futures::StreamExt as _;
-    use gpui::TestAppContext;
+    use gpui::{TestAppContext, VisualTestContext};
+    use languages::rust_lang;
     use lsp::FoldingRange;
     use multi_buffer::MultiBufferRow;
     use pretty_assertions::assert_eq;
+    use project::{FakeFs, Project};
+    use serde_json::json;
     use settings::DocumentFoldingRanges;
+    use util::{path, rel_path::rel_path};
+    use workspace::MultiWorkspace;
 
     use crate::{
+        Editor,
         editor_tests::{init_test, update_test_language_settings},
         test::editor_lsp_test_context::EditorLspTestContext,
     };
@@ -386,6 +443,87 @@ mod tests {
             assert!(
                 !snapshot.is_line_folded(MultiBufferRow(0)),
                 "Imports unfolded by the user should not be folded again on refresh"
+            );
+        });
+    }
+
+    #[gpui::test]
+    async fn test_fold_imports_by_default_from_syntax(cx: &mut TestAppContext) {
+        init_test(cx, |_| {});
+
+        update_test_language_settings(cx, &|settings| {
+            settings.defaults.fold_imports_by_default = Some(true);
+        });
+
+        let mut cx = EditorLspTestContext::new_rust(lsp::ServerCapabilities::default(), cx).await;
+
+        cx.set_state("use std::fs;\nuse std::io;\n\nfn main() {}\nˇ");
+        cx.run_until_parked();
+        cx.update_editor(|editor, _window, cx| {
+            assert_eq!(
+                editor.display_text(cx),
+                "use ⋯\n\nfn main() {}\n",
+                "Imports should be folded from the tree-sitter query without a language server"
+            );
+        });
+
+        cx.update_editor(|editor, window, cx| {
+            editor.unfold_all(&crate::actions::UnfoldAll, window, cx);
+            editor.handle_input(" ", window, cx);
+        });
+        cx.run_until_parked();
+        cx.update_editor(|editor, _window, cx| {
+            assert!(
+                !editor
+                    .display_snapshot(cx)
+                    .is_line_folded(MultiBufferRow(0)),
+                "Imports unfolded by the user should not be folded again after a reparse"
+            );
+        });
+    }
+
+    #[gpui::test]
+    async fn test_fold_imports_by_default_on_open(cx: &mut TestAppContext) {
+        init_test(cx, |_| {});
+
+        update_test_language_settings(cx, &|settings| {
+            settings.defaults.fold_imports_by_default = Some(true);
+        });
+
+        let fs = FakeFs::new(cx.executor());
+        fs.insert_tree(
+            path!("/root"),
+            json!({
+                "main.rs": "use std::fs;\nuse std::io;\n\nfn main() {}\n",
+            }),
+        )
+        .await;
+        let project = Project::test(fs, [path!("/root").as_ref()], cx).await;
+        project.read_with(cx, |project, _| project.languages().add(rust_lang()));
+        let window =
+            cx.add_window(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
+        let workspace = window
+            .read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone())
+            .unwrap();
+        let cx = &mut VisualTestContext::from_window(*window, cx);
+        let worktree_id = project.update(cx, |project, cx| {
+            project.worktrees(cx).next().unwrap().read(cx).id()
+        });
+
+        let editor = workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.open_path((worktree_id, rel_path("main.rs")), None, true, window, cx)
+            })
+            .await
+            .unwrap()
+            .downcast::<Editor>()
+            .unwrap();
+
+        editor.update(cx, |editor, cx| {
+            assert_eq!(
+                editor.display_text(cx),
+                "use ⋯\n\nfn main() {}\n",
+                "Imports should already be folded when the editor is added to the workspace"
             );
         });
     }

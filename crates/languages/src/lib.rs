@@ -395,3 +395,17 @@ fn load_config(name: &str) -> LanguageConfig {
     let grammars_loaded = cfg!(any(feature = "load-grammars", test));
     grammars::load_config_for_feature(name, grammars_loaded)
 }
+
+#[cfg(all(test, feature = "load-grammars"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_bundled_imports_queries_compile() {
+        for (name, grammar) in grammars::native_grammars() {
+            if grammars::load_queries(name).imports.is_some() {
+                language(name, grammar);
+            }
+        }
+    }
+}

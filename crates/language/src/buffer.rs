@@ -5306,6 +5306,71 @@ impl BufferSnapshot {
         runnable::runnable_ranges(self, offset_range)
     }
 
+    /// Consecutive top-level imports from the `imports` query, merged into blocks (comments in between
+    /// don't split them). A block starts right after the first import's `@keyword`, so folding it leaves
+    /// `import ⋯` behind. `None` if the language has no imports query.
+    pub fn import_blocks(&self) -> Option<Vec<Range<Point>>> {
+        self.language()?.grammar()?.imports_config.as_ref()?;
+
+        let mut matches = self.matches(0..self.len(), |grammar| {
+            grammar.imports_config.as_ref().map(|config| &config.query)
+        });
+        let configs = matches
+            .grammars()
+            .iter()
+            .map(|grammar| grammar.imports_config.as_ref())
+            .collect::<Vec<_>>();
+
+        let mut imports = Vec::new();
+        while let Some(mat) = matches.peek() {
+            if let Some(config) = configs[mat.grammar_index]
+                && let Some(node) = mat
+                    .captures
+                    .iter()
+                    .find(|capture| capture.index == config.import_capture_ix)
+                    .map(|capture| capture.node)
+            {
+                let keyword = mat
+                    .captures
+                    .iter()
+                    .find(|capture| Some(capture.index) == config.keyword_capture_ix)
+                    .map(|capture| capture.node);
+                let mut previous_sibling = node.prev_named_sibling();
+                while let Some(sibling) = previous_sibling
+                    && sibling.is_extra()
+                {
+                    previous_sibling = sibling.prev_named_sibling();
+                }
+                let mut start = Point::from_ts_point(
+                    keyword.map_or(node.start_position(), |keyword| keyword.end_position()),
+                );
+                if self.chars_at(start).next() == Some(' ') {
+                    start.column += 1;
+                }
+                let end = Point::from_ts_point(node.end_position());
+                imports.push((
+                    start..end,
+                    node.id(),
+                    previous_sibling.map(|node| node.id()),
+                ));
+            }
+            matches.advance();
+        }
+        imports.sort_by_key(|(range, _, _)| range.start);
+
+        let mut blocks: Vec<Range<Point>> = Vec::new();
+        let mut previous_import_id = None;
+        for (range, id, previous_sibling_id) in imports {
+            match blocks.last_mut() {
+                Some(block) if previous_sibling_id == previous_import_id => block.end = range.end,
+                _ => blocks.push(range),
+            }
+            previous_import_id = Some(id);
+        }
+
+        Some(blocks)
+    }
+
     /// Returns selections for remote peers intersecting the given range.
     #[allow(clippy::type_complexity)]
     pub fn selections_in_range(

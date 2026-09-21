@@ -4279,7 +4279,7 @@ To enable LSP folding ranges for a specific language:
 
 ## Fold Imports By Default
 
-- Description: Whether to fold the language server's import folding ranges when a file is opened. Requires `document_folding_ranges` to be `on`, and only applies to language servers that report a folding range of kind `imports`.
+- Description: Whether to fold the block of imports at the top of a file when it is opened. Uses the language's tree-sitter `imports` query when it has one (bundled for JavaScript, TypeScript, TSX, Rust, Python and Go). Otherwise the language server's folding ranges of kind `imports` are folded, which requires `document_folding_ranges` to be `on`.
 - Setting: `fold_imports_by_default`
 - Default: `false`
 
@@ -4293,7 +4293,6 @@ To fold imports on open for a specific language:
 {
   "languages": {
     "TypeScript": {
-      "document_folding_ranges": "on",
       "fold_imports_by_default": true
     }
   }

@@ -108,8 +108,7 @@ pub struct LanguageSettings {
     /// Controls whether folding ranges from language servers are used instead of
     /// tree-sitter and indent-based folding.
     pub document_folding_ranges: DocumentFoldingRanges,
-    /// Whether to fold the language server's import folding ranges when a file is
-    /// opened. Requires `document_folding_ranges` to be enabled.
+    /// Whether to fold the block of imports at the top of a file when it is opened.
     pub fold_imports_by_default: bool,
     /// Controls the source of document symbols used for outlines and breadcrumbs.
     pub document_symbols: DocumentSymbols,

@@ -1075,6 +1075,37 @@ async fn test_outline(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+async fn test_import_blocks(cx: &mut gpui::TestAppContext) {
+    let text = indoc! {"
+        use std::fs;
+        // io
+        use std::io;
+
+        use std::path::Path;
+
+        fn main() {}
+
+        use std::env;
+
+        mod tests {
+            use super::*;
+            use std::sync::Arc;
+        }
+    "};
+
+    let buffer = cx.new(|cx| Buffer::local(text, cx).with_language(rust_lang(), cx));
+    let snapshot = buffer.update(cx, |buffer, _| buffer.snapshot());
+
+    assert_eq!(
+        snapshot.import_blocks(),
+        Some(vec![
+            Point::new(0, 4)..Point::new(4, 20),
+            Point::new(8, 4)..Point::new(8, 13),
+        ])
+    );
+}
+
+#[gpui::test]
 async fn test_outline_nodes_with_newlines(cx: &mut gpui::TestAppContext) {
     let text = r#"
         impl A for B<

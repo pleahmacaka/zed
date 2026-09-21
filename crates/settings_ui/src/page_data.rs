@@ -10887,7 +10887,7 @@ fn non_editor_language_settings_data() -> Box<[SettingsPageItem]> {
             }),
             SettingsPageItem::SettingItem(SettingItem {
                 title: "Fold Imports By Default",
-                description: "When enabled, fold the language server's import folding ranges when a file is opened. Requires LSP folding ranges.",
+                description: "When enabled, fold the block of imports at the top of a file when it is opened.",
                 field: Box::new(SettingField {
                     organization_override: None,
                     json_path: Some("languages.$(language).fold_imports_by_default"),

@@ -97,6 +97,7 @@ pub struct Grammar {
     pub injection_config: Option<InjectionConfig>,
     pub override_config: Option<OverrideConfig>,
     pub debug_variables_config: Option<DebugVariablesConfig>,
+    pub imports_config: Option<ImportsConfig>,
     pub highlight_map: Mutex<HighlightMap>,
 }
 
@@ -205,6 +206,12 @@ pub enum RunnableCapture {
     /// Any other named capture, exposed by name to language resolvers and used
     /// to populate `RunnableRange::extra_captures`.
     Named(SharedString),
+}
+
+pub struct ImportsConfig {
+    pub query: Query,
+    pub import_capture_ix: u32,
+    pub keyword_capture_ix: Option<u32>,
 }
 
 pub struct RunnableConfig {
@@ -335,6 +342,7 @@ impl Grammar {
             runnable_config: None,
             error_query,
             debug_variables_config: None,
+            imports_config: None,
             #[cfg(not(target_family = "wasm"))]
             ts_language: parseable_language
                 .resolve()
@@ -449,6 +457,11 @@ impl Grammar {
                 .with_debug_variables_query(query.as_ref(), name)
                 .context("Error loading debug variables query")?;
         }
+        if let Some(query) = queries.imports {
+            self = self
+                .with_imports_query(query.as_ref(), name)
+                .context("Error loading imports query")?;
+        }
         Ok(self)
     }
 
@@ -541,6 +554,33 @@ impl Grammar {
                 open_capture_ix,
                 close_capture_ix,
                 annotation_capture_ix,
+            });
+        }
+        Ok(self)
+    }
+
+    pub fn with_imports_query(
+        mut self,
+        source: &str,
+        language_name: &LanguageName,
+    ) -> Result<Self> {
+        let query = Query::new(&self.parseable_language()?, source)?;
+        let mut import_capture_ix = 0;
+        let mut keyword_capture_ix = None;
+        if populate_capture_indices(
+            &query,
+            language_name,
+            "imports",
+            &[],
+            &mut [
+                Capture::Required("import", &mut import_capture_ix),
+                Capture::Optional("keyword", &mut keyword_capture_ix),
+            ],
+        ) {
+            self.imports_config = Some(ImportsConfig {
+                query,
+                import_capture_ix,
+                keyword_capture_ix,
             });
         }
         Ok(self)

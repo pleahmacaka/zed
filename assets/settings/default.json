@@ -1415,10 +1415,11 @@
   // - "on": Use LSP folding wherever possible, falling back to tree-sitter and indent-based folding when no results were returned by the server.
   "document_folding_ranges": "off",
 
-  // Whether to fold the language server's import folding ranges when a file is opened.
+  // Whether to fold the block of imports at the top of a file when it is opened.
   //
-  // Requires "document_folding_ranges" to be "on", and only applies to language
-  // servers that report a folding range of kind "imports".
+  // Uses the language's tree-sitter `imports` query when it has one. Otherwise the
+  // language server's folding ranges of kind "imports" are folded, which requires
+  // "document_folding_ranges" to be "on".
   "fold_imports_by_default": false,
 
   // Controls the source of document symbols used for outlines and breadcrumbs.

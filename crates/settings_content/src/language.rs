@@ -616,10 +616,11 @@ pub struct LanguageSettingsContent {
     ///
     /// Default: "off"
     pub document_folding_ranges: Option<DocumentFoldingRanges>,
-    /// Whether to fold the language server's import folding ranges when a file is opened.
+    /// Whether to fold the block of imports at the top of a file when it is opened.
     ///
-    /// Requires `document_folding_ranges` to be `"on"`, and only applies to
-    /// language servers that report a folding range of kind `imports`.
+    /// Uses the language's tree-sitter `imports` query when it has one. Otherwise
+    /// the language server's folding ranges of kind `imports` are folded, which
+    /// requires `document_folding_ranges` to be `"on"`.
     ///
     /// Default: false
     pub fold_imports_by_default: Option<bool>,
