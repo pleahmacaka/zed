@@ -951,12 +951,13 @@ impl DisplayMap {
     /// Replaces the LSP folding-range creases for a single buffer.
     /// Converts the supplied buffer-anchor ranges into multi-buffer creases
     /// by mapping them through the appropriate excerpts.
+    /// Returns the creases for `imports` kind ranges.
     pub(super) fn set_lsp_folding_ranges(
         &mut self,
         buffer_id: BufferId,
         ranges: Vec<LspFoldingRange>,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Vec<Crease<Anchor>> {
         let snapshot = self.buffer.read(cx).snapshot(cx);
 
         let old_ids = self
@@ -968,10 +969,11 @@ impl DisplayMap {
         }
 
         if ranges.is_empty() {
-            return;
+            return Vec::new();
         }
 
         let base_placeholder = self.fold_placeholder.clone();
+        let mut import_creases = Vec::new();
         let creases = ranges.into_iter().filter_map(|folding_range| {
             let mb_range =
                 snapshot.buffer_anchor_range_to_anchor_range(folding_range.range.clone())?;
@@ -994,13 +996,18 @@ impl DisplayMap {
             } else {
                 base_placeholder.clone()
             };
-            Some(Crease::simple(mb_range, placeholder))
+            let crease = Crease::simple(mb_range, placeholder);
+            if folding_range.kind == Some(lsp::FoldingRangeKind::Imports) {
+                import_creases.push(crease.clone());
+            }
+            Some(crease)
         });
 
         let new_ids = self.crease_map.insert(creases, &snapshot);
         if !new_ids.is_empty() {
             self.lsp_folding_crease_ids.insert(buffer_id, new_ids);
         }
+        import_creases
     }
 
     /// Removes all LSP folding-range creases for a single buffer.
@@ -1014,6 +1021,11 @@ impl DisplayMap {
     /// Returns `true` when at least one buffer has LSP folding-range creases.
     pub(super) fn has_lsp_folding_ranges(&self) -> bool {
         !self.lsp_folding_crease_ids.is_empty()
+    }
+
+    /// Returns `true` when the given buffer has LSP folding-range creases.
+    pub(super) fn has_lsp_folding_ranges_for(&self, buffer_id: BufferId) -> bool {
+        self.lsp_folding_crease_ids.contains_key(&buffer_id)
     }
 
     #[instrument(skip_all)]

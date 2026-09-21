@@ -616,6 +616,13 @@ pub struct LanguageSettingsContent {
     ///
     /// Default: "off"
     pub document_folding_ranges: Option<DocumentFoldingRanges>,
+    /// Whether to fold the language server's import folding ranges when a file is opened.
+    ///
+    /// Requires `document_folding_ranges` to be `"on"`, and only applies to
+    /// language servers that report a folding range of kind `imports`.
+    ///
+    /// Default: false
+    pub fold_imports_by_default: Option<bool>,
     /// Controls the source of document symbols used for outlines and breadcrumbs.
     ///
     /// Options:

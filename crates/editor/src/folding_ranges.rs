@@ -1,16 +1,17 @@
 use futures::future::join_all;
 use itertools::Itertools;
 use language::language_settings::LanguageSettings;
+use multi_buffer::Anchor;
 use text::BufferId;
 use ui::{Context, Window};
 
-use crate::{Editor, LSP_REQUEST_DEBOUNCE_TIMEOUT};
+use crate::{Editor, LSP_REQUEST_DEBOUNCE_TIMEOUT, display_map::Crease};
 
 impl Editor {
     pub(super) fn refresh_folding_ranges(
         &mut self,
         for_buffer: Option<BufferId>,
-        _window: &Window,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
         if !self.lsp_data_enabled() || !self.use_document_folding_ranges {
@@ -36,10 +37,22 @@ impl Editor {
             .unique_by(|buffer| buffer.read(cx).remote_id())
             .collect::<Vec<_>>();
 
-        self.refresh_folding_ranges_task = cx.spawn(async move |editor, cx| {
-            cx.background_executor()
-                .timer(LSP_REQUEST_DEBOUNCE_TIMEOUT)
-                .await;
+        // Skip the debounce on the first fetch if imports are about to get folded, otherwise it shows as a flash
+        let fold_imports_pending = buffers_to_query.iter().any(|buffer| {
+            let buffer = buffer.read(cx);
+            LanguageSettings::for_buffer(buffer, cx).fold_imports_by_default
+                && !self
+                    .display_map
+                    .read(cx)
+                    .has_lsp_folding_ranges_for(buffer.remote_id())
+        });
+
+        self.refresh_folding_ranges_task = cx.spawn_in(window, async move |editor, cx| {
+            if !fold_imports_pending {
+                cx.background_executor()
+                    .timer(LSP_REQUEST_DEBOUNCE_TIMEOUT)
+                    .await;
+            }
 
             let Some(tasks) = editor
                 .update(cx, |_, cx| {
@@ -67,16 +80,48 @@ impl Editor {
             }
 
             editor
-                .update(cx, |editor, cx| {
+                .update_in(cx, |editor, window, cx| {
+                    let mut import_creases = Vec::new();
                     editor.display_map.update(cx, |display_map, cx| {
                         for (buffer_id, ranges) in results {
-                            display_map.set_lsp_folding_ranges(buffer_id, ranges, cx);
+                            let imports = display_map.set_lsp_folding_ranges(buffer_id, ranges, cx);
+                            import_creases.push((buffer_id, imports));
                         }
                     });
+                    editor.fold_lsp_imports_by_default(import_creases, window, cx);
                     cx.notify();
                 })
                 .ok();
         });
+    }
+
+    /// Fold the `imports` kind ranges once per buffer - if the user unfolds them we shouldn't fold again
+    fn fold_lsp_imports_by_default(
+        &mut self,
+        import_creases: Vec<(BufferId, Vec<Crease<Anchor>>)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.workspace.is_none() || self.buffer.read(cx).as_singleton().is_none() {
+            return;
+        }
+
+        let mut creases_to_fold = Vec::new();
+        for (buffer_id, creases) in import_creases {
+            if creases.is_empty() || self.folded_import_buffers.contains(&buffer_id) {
+                continue;
+            }
+            let Some(buffer) = self.buffer.read(cx).buffer(buffer_id) else {
+                continue;
+            };
+            if !LanguageSettings::for_buffer(buffer.read(cx), cx).fold_imports_by_default {
+                continue;
+            }
+            self.folded_import_buffers.insert(buffer_id);
+            creases_to_fold.extend(creases);
+        }
+
+        self.fold_creases(creases_to_fold, false, window, cx);
     }
 
     pub fn document_folding_ranges_enabled(&self, cx: &ui::App) -> bool {
@@ -260,6 +305,87 @@ mod tests {
             assert!(
                 !editor.document_folding_ranges_enabled(cx),
                 "LSP folding ranges should not be enabled by default"
+            );
+        });
+    }
+
+    #[gpui::test]
+    async fn test_lsp_folding_ranges_fold_imports_by_default(cx: &mut TestAppContext) {
+        init_test(cx, |_| {});
+
+        update_test_language_settings(cx, &|settings| {
+            settings.defaults.document_folding_ranges = Some(DocumentFoldingRanges::On);
+            settings.defaults.fold_imports_by_default = Some(true);
+        });
+
+        // this typescript language has no imports query, so the fold has to come from the server
+        let mut cx = EditorLspTestContext::new_typescript(
+            lsp::ServerCapabilities {
+                folding_range_provider: Some(lsp::FoldingRangeProviderCapability::Simple(true)),
+                ..lsp::ServerCapabilities::default()
+            },
+            cx,
+        )
+        .await;
+
+        let mut folding_request = cx
+            .set_request_handler::<lsp::request::FoldingRangeRequest, _, _>(
+                move |_, _, _| async move {
+                    Ok(Some(vec![
+                        FoldingRange {
+                            start_line: 0,
+                            start_character: None,
+                            end_line: 2,
+                            end_character: None,
+                            kind: Some(lsp::FoldingRangeKind::Imports),
+                            collapsed_text: None,
+                        },
+                        FoldingRange {
+                            start_line: 4,
+                            start_character: Some(16),
+                            end_line: 6,
+                            end_character: Some(1),
+                            kind: None,
+                            collapsed_text: None,
+                        },
+                    ]))
+                },
+            );
+
+        cx.set_state(
+            "import { a } from \"a\";\nimport { b } from \"b\";\nimport { c } from \"c\";\n\nfunction main() {\n    let x = 1;\n}\nˇ",
+        );
+        assert!(folding_request.next().await.is_some());
+        cx.run_until_parked();
+
+        cx.update_editor(|editor, _window, cx| {
+            let snapshot = editor.display_snapshot(cx);
+            assert!(
+                snapshot.is_line_folded(MultiBufferRow(0)),
+                "Imports should be folded once the LSP folding ranges arrive"
+            );
+            assert!(
+                !snapshot.is_line_folded(MultiBufferRow(4)),
+                "Non-import folding ranges should stay unfolded"
+            );
+            assert_eq!(
+                editor.display_text(cx),
+                "import { a } from \"a\";⋯\n\nfunction main() {\n    let x = 1;\n}\n",
+            );
+        });
+
+        cx.update_editor(|editor, window, cx| {
+            editor.unfold_all(&crate::actions::UnfoldAll, window, cx);
+            editor.handle_input(" ", window, cx);
+        });
+        assert!(folding_request.next().await.is_some());
+        cx.run_until_parked();
+
+        cx.update_editor(|editor, _window, cx| {
+            let snapshot = editor.display_snapshot(cx);
+            assert!(
+                !snapshot.is_line_folded(MultiBufferRow(0)),
+                "Imports unfolded by the user should not be folded again on refresh"
             );
         });
     }

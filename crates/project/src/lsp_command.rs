@@ -5681,6 +5681,25 @@ impl LspCommand for GetDocumentColor {
     }
 }
 
+fn serialize_folding_range_kind(kind: lsp::FoldingRangeKind) -> String {
+    match kind {
+        lsp::FoldingRangeKind::Comment => "comment".to_owned(),
+        lsp::FoldingRangeKind::Imports => "imports".to_owned(),
+        lsp::FoldingRangeKind::Region => "region".to_owned(),
+        lsp::FoldingRangeKind::Other(kind) => kind,
+    }
+}
+
+fn deserialize_folding_range_kind(kind: &str) -> Option<lsp::FoldingRangeKind> {
+    match kind {
+        "" => None,
+        "comment" => Some(lsp::FoldingRangeKind::Comment),
+        "imports" => Some(lsp::FoldingRangeKind::Imports),
+        "region" => Some(lsp::FoldingRangeKind::Region),
+        other => Some(lsp::FoldingRangeKind::Other(other.to_owned())),
+    }
+}
+
 #[async_trait(?Send)]
 impl LspCommand for GetFoldingRanges {
     type Response = Vec<LspFoldingRange>;
@@ -5752,6 +5771,7 @@ impl LspCommand for GetFoldingRanges {
                 LspFoldingRange {
                     range: start..end,
                     collapsed_text,
+                    kind: folding_range.kind,
                 }
             })
             .collect())
@@ -5783,6 +5803,7 @@ impl LspCommand for GetFoldingRanges {
     ) -> proto::GetFoldingRangesResponse {
         let mut ranges = Vec::with_capacity(response.len());
         let mut collapsed_texts = Vec::with_capacity(response.len());
+        let mut kinds = Vec::with_capacity(response.len());
         for folding_range in response {
             ranges.push(serialize_anchor_range(folding_range.range));
             collapsed_texts.push(
@@ -5791,10 +5812,17 @@ impl LspCommand for GetFoldingRanges {
                     .map(|t| t.to_string())
                     .unwrap_or_default(),
             );
+            kinds.push(
+                folding_range
+                    .kind
+                    .map(serialize_folding_range_kind)
+                    .unwrap_or_default(),
+            );
         }
         proto::GetFoldingRangesResponse {
             ranges,
             collapsed_texts,
+            kinds,
             version: serialize_version(buffer_version),
         }
     }
@@ -5821,12 +5849,20 @@ impl LspCommand for GetFoldingRanges {
                     .map(Some)
                     .chain(std::iter::repeat(None)),
             )
-            .map(|(range, collapsed_text)| {
+            .zip(
+                message
+                    .kinds
+                    .into_iter()
+                    .map(Some)
+                    .chain(std::iter::repeat(None)),
+            )
+            .map(|((range, collapsed_text), kind)| {
                 Ok(LspFoldingRange {
                     range: deserialize_anchor_range(range)?,
                     collapsed_text: collapsed_text
                         .filter(|t| !t.is_empty())
                         .map(SharedString::from),
+                    kind: kind.as_deref().and_then(deserialize_folding_range_kind),
                 })
             })
             .collect()

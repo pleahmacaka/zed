@@ -4277,6 +4277,29 @@ To enable LSP folding ranges for a specific language:
 }
 ```
 
+## Fold Imports By Default
+
+- Description: Whether to fold the language server's import folding ranges when a file is opened. Requires `document_folding_ranges` to be `on`, and only applies to language servers that report a folding range of kind `imports`.
+- Setting: `fold_imports_by_default`
+- Default: `false`
+
+**Options**
+
+`boolean` values
+
+To fold imports on open for a specific language:
+
+```json [settings]
+{
+  "languages": {
+    "TypeScript": {
+      "document_folding_ranges": "on",
+      "fold_imports_by_default": true
+    }
+  }
+}
+```
+
 ## LSP Document Symbols
 
 - Description: Controls the source of document symbols used for outlines and breadcrumbs. This is an LSP feature — when enabled, tree-sitter is not used for document symbols, and the language server's `textDocument/documentSymbol` response is used instead.

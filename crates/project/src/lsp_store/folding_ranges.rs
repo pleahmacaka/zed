@@ -9,7 +9,7 @@ use futures::future::{Shared, join_all};
 use gpui::{AppContext as _, AsyncApp, Context, Entity, SharedString, Task};
 use itertools::Itertools;
 use language::Buffer;
-use lsp::LanguageServerId;
+use lsp::{FoldingRangeKind, LanguageServerId};
 use rpc::{TypedEnvelope, proto};
 use settings::Settings as _;
 use text::Anchor;
@@ -26,6 +26,7 @@ use crate::project_settings::ProjectSettings;
 pub struct LspFoldingRange {
     pub range: Range<Anchor>,
     pub collapsed_text: Option<SharedString>,
+    pub kind: Option<FoldingRangeKind>,
 }
 
 pub(super) type FoldingRangeTask =
@@ -146,6 +147,9 @@ impl LspStore {
             }
         }
 
+        let first_fetch = self
+            .current_lsp_data(buffer_id)
+            .is_none_or(|lsp_data| lsp_data.folding_ranges.is_none());
         let folding_lsp_data = self
             .latest_lsp_data(buffer, cx)
             .folding_ranges
@@ -160,9 +164,11 @@ impl LspStore {
             .spawn({
                 let queried_servers = queried_servers.clone();
                 async move |lsp_store, cx| {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(30))
-                        .await;
+                    if !first_fetch {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(30))
+                            .await;
+                    }
 
                     let fetched = lsp_store
                         .update(cx, |lsp_store, cx| {
